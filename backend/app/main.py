@@ -1,0 +1,82 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Query, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import get_settings
+from app.database import init_db
+from app.redis_client import redis_bus
+from app.routers import ask, auth, chat, health, matches, predictions
+from app.simulator import seed_demo_data, simulate_next_ball
+from app.ws_manager import ws_manager
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("krikbuzz.main")
+settings = get_settings()
+
+
+async def _demo_ticker() -> None:
+    logger.info("Starting continuous demo match ticker (interval=%.1fs)", settings.demo_tick_seconds)
+    while True:
+        try:
+            await asyncio.sleep(settings.demo_tick_seconds)
+            await simulate_next_ball("demo", outcome="auto")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Demo ticker iteration error: %s", exc)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_db()
+    await redis_bus.connect()
+    await redis_bus.start_listener()
+    await seed_demo_data()
+    ticker_task = asyncio.create_task(_demo_ticker())
+    try:
+        yield
+    finally:
+        ticker_task.cancel()
+        try:
+            await ticker_task
+        except asyncio.CancelledError:
+            pass
+        await redis_bus.close()
+
+
+app = FastAPI(
+    title="Krikbuzz Live API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins or ["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(health.router)
+app.include_router(auth.router)
+app.include_router(matches.router)
+app.include_router(predictions.router)
+app.include_router(chat.router)
+app.include_router(ask.router)
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(
+    websocket: WebSocket,
+    matchId: str = Query(default="demo"),
+    since: int = Query(default=0, ge=0),
+) -> None:
+    await ws_manager.handle_connection(websocket, match_id=matchId, since=since)
