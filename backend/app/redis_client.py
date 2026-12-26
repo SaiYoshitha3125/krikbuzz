@@ -20,6 +20,7 @@ class RedisBus:
         self.use_memory = False
         self._memory_rates: dict[str, list[float]] = defaultdict(list)
         self._memory_online: dict[str, int] = defaultdict(int)
+        self._memory_cache: dict[str, tuple[float | None, str]] = {}
         self._local_subscribers: dict[str, set[Callable[[dict[str, Any]], Awaitable[None]]]] = defaultdict(set)
         self._pubsub_task: asyncio.Task | None = None
 
@@ -143,6 +144,61 @@ class RedisBus:
             except Exception:
                 pass
         return self._memory_online[match_id]
+
+    async def set_cache(self, key: str, value: Any, ttl_seconds: int | None = 60) -> None:
+        serialized = json.dumps(value, default=str)
+        if self.client and not self.use_memory:
+            try:
+                if ttl_seconds and ttl_seconds > 0:
+                    await self.client.set(key, serialized, ex=ttl_seconds)
+                else:
+                    await self.client.set(key, serialized)
+                return
+            except Exception as exc:
+                logger.warning("Redis set_cache failed (%s); falling back to memory cache", exc)
+        expires_at = (time.monotonic() + ttl_seconds) if (ttl_seconds and ttl_seconds > 0) else None
+        self._memory_cache[key] = (expires_at, serialized)
+
+    async def get_cache(self, key: str) -> Any | None:
+        if self.client and not self.use_memory:
+            try:
+                raw = await self.client.get(key)
+                if raw is not None:
+                    return json.loads(raw)
+            except Exception as exc:
+                logger.warning("Redis get_cache failed (%s); checking memory cache", exc)
+        entry = self._memory_cache.get(key)
+        if not entry:
+            return None
+        expires_at, raw = entry
+        if expires_at is not None and time.monotonic() > expires_at:
+            self._memory_cache.pop(key, None)
+            return None
+        try:
+            return json.loads(raw)
+        except Exception:
+            return None
+
+    async def set_cached_fixtures(self, fixtures: list[dict[str, Any]], ttl_seconds: int = 30) -> None:
+        await self.set_cache("ipl:fixtures", fixtures, ttl_seconds=ttl_seconds)
+
+    async def get_cached_fixtures(self) -> list[dict[str, Any]] | None:
+        data = await self.get_cache("ipl:fixtures")
+        return data if isinstance(data, list) else None
+
+    async def set_cached_scorecard(self, match_id: str, scorecard: dict[str, Any], ttl_seconds: int = 30) -> None:
+        await self.set_cache(f"ipl:match:{match_id}:scorecard", scorecard, ttl_seconds=ttl_seconds)
+
+    async def get_cached_scorecard(self, match_id: str) -> dict[str, Any] | None:
+        data = await self.get_cache(f"ipl:match:{match_id}:scorecard")
+        return data if isinstance(data, dict) else None
+
+    async def set_match_meta(self, match_id: str, meta: dict[str, Any], ttl_seconds: int | None = 3600) -> None:
+        await self.set_cache(f"ipl:match:{match_id}:meta", meta, ttl_seconds=ttl_seconds)
+
+    async def get_match_meta(self, match_id: str) -> dict[str, Any] | None:
+        data = await self.get_cache(f"ipl:match:{match_id}:meta")
+        return data if isinstance(data, dict) else None
 
 
 redis_bus = RedisBus()

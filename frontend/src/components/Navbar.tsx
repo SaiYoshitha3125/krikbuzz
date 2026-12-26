@@ -1,8 +1,9 @@
-import { Activity, LogIn, LogOut, Radio, Sparkles, Trophy, User as UserIcon } from "lucide-react";
+import { Activity, LogIn, LogOut, Radio, Sparkles, Trophy, Tv, User as UserIcon } from "lucide-react";
 import { useAppStore, type NavSection } from "../lib/store";
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string }> = [
   { id: "home", label: "Home" },
+  { id: "ipl-live", label: "IPL Live" },
   { id: "live", label: "Live Matches" },
   { id: "predictions", label: "Predictions" },
   { id: "leaderboard", label: "Leaderboard" },
@@ -48,6 +49,9 @@ export function Navbar({ onNavigate }: { onNavigate: (section: NavSection) => vo
                       : "text-slate-300 hover:bg-white/5 hover:text-white"
                   }`}
                 >
+                  {item.label === "IPL Live" && (
+                    <Tv className="mr-1.5 inline h-3.5 w-3.5 text-cyan-400" />
+                  )}
                   {item.label === "Match Intelligence" && (
                     <Sparkles className="mr-1.5 inline h-3.5 w-3.5 text-lime-400" />
                   )}

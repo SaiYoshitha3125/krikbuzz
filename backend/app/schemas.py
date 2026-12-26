@@ -61,6 +61,13 @@ class MatchOut(BaseModel):
     current_innings_number: int
     toss_info: str
     innings: list[InningsOut] = []
+    data_source: Literal["ipl_live", "demo"] = "demo"
+    provider_status: Literal["LIVE", "DELAYED", "DATA UNAVAILABLE"] = "LIVE"
+    last_updated_at: str | None = None
+    team_a_logo: str | None = None
+    team_b_logo: str | None = None
+    start_time: str | None = None
+    result_summary: str | None = None
 
 
 class BallOut(BaseModel):
@@ -91,6 +98,12 @@ class BallOut(BaseModel):
     created_at: datetime
 
 
+class DataAvailabilityOut(BaseModel):
+    scorecard_available: bool = True
+    ball_by_ball_available: bool = True
+    message: str | None = None
+
+
 class MatchSnapshotOut(BaseModel):
     match: MatchOut
     current_innings: InningsOut | None
@@ -100,6 +113,10 @@ class MatchSnapshotOut(BaseModel):
     recent_balls: list[BallOut]
     latest_seq: int
     online_fans: int
+    data_source: Literal["ipl_live", "demo"] = "demo"
+    provider_status: Literal["LIVE", "DELAYED", "DATA UNAVAILABLE"] = "LIVE"
+    last_updated_at: str | None = None
+    data_availability: DataAvailabilityOut = Field(default_factory=DataAvailabilityOut)
 
 
 # --- Predictions ---

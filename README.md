@@ -68,6 +68,47 @@ Open `http://localhost:5173`.
 | `GEMINI_API_KEY` | Optional Gemini API key (grounded local fallback used if unset) | `""` |
 | `GROQ_API_KEY` | Optional Groq API key | `""` |
 | `OPENROUTER_API_KEY` | Optional OpenRouter API key | `""` |
+| `CRICAPI_KEY` | Optional CricketData.org (CricAPI) API key for Real IPL Live Scores | `""` |
+| `LIVE_MATCH_EXTERNAL_ID` | Optional specific CricAPI match ID to track | `""` |
+| `IPL_SERIES_ID` | Optional CricAPI IPL series ID for full fixture discovery | `""` |
+| `LIVE_FEED_POLL_SECONDS` | Background polling interval in seconds for CricAPI | `10.0` |
+| `LIVE_FEED_CACHE_TTL_SECONDS` | Redis/in-memory cache TTL in seconds for fixtures & scorecards | `30` |
+| `LIVE_FEED_STALE_SECONDS` | Threshold in seconds before feed status degrades to `DELAYED` | `120` |
+
+---
+
+## Real IPL Live Scores Integration
+
+Krikbuzz Live integrates with **CricketData.org (CricAPI)** to stream real-time Indian Premier League (IPL) fixtures, team logos, scorecards, and ball-by-ball updates alongside the built-in **Demo Simulator** (`id="demo"`).
+
+### API Setup
+1. Sign up for a free or paid API key at [CricketData.org](https://cricketdata.org/).
+2. Set `CRICAPI_KEY` in your `.env` file (or environment).
+3. Optionally set `IPL_SERIES_ID` (to pull the full IPL series fixture list via `series_info`) and/or `LIVE_MATCH_EXTERNAL_ID` (to pin a specific match via `match_info`).
+4. Leave `CRICAPI_KEY` empty to run exclusively in **Demo Mode** (`demo` match with 3-second simulated deliveries). Demo Mode remains 100% independent even if the external API is rate-limited or unreachable.
+
+### Supported CricAPI Endpoints
+The backend `CricketDataService` (`backend/app/live_feed.py`) polls CricAPI on the server side and caches results in Redis (with automatic in-memory fallback) so frontend clients never call CricAPI directly:
+- `series_info` — Fetches IPL series fixtures (`live`, `upcoming`, `completed`) when `IPL_SERIES_ID` is configured.
+- `currentMatches` — Discovers live/recent IPL matches and filters out non-IPL fixtures.
+- `match_info` — Fetches details for a pinned `LIVE_MATCH_EXTERNAL_ID`.
+- `match_scorecard` — Parses batting and bowling scorecards for live and completed matches.
+- `match_bbb` — Ingests ball-by-ball deliveries for live matches, assigning strictly monotonic `seq` per `match_id`, preventing duplicates, broadcasting over `/ws`, and settling over predictions.
+
+### Provider Health & Status Indicators
+Each match and `/api/health` (`live_feed_health`) exposes:
+- `data_source`: `"ipl_live"` vs `"demo"`
+- `provider_status`:
+  - `LIVE` — Recent successful poll within `LIVE_FEED_STALE_SECONDS`.
+  - `DELAYED` — Temporary timeout/error or last successful update older than `LIVE_FEED_STALE_SECONDS`.
+  - `DATA UNAVAILABLE` — Rate limit exceeded (HTTP `429`), quota exhausted, or 3+ consecutive failures.
+- `last_updated_at`: ISO-8601 UTC timestamp of the last successful sync.
+- `data_availability`: Explicit `scorecard_available`, `ball_by_ball_available`, and `message` flags so the UI and AI Match Intelligence never fabricate missing stats.
+
+### Refresh Frequency, Rate Limits & Free-Tier Limitations
+- **Refresh Frequency**: Controlled by `LIVE_FEED_POLL_SECONDS` (default `10.0`s) with Redis/in-memory response caching controlled by `LIVE_FEED_CACHE_TTL_SECONDS` (default `30`s).
+- **Rate Limits**: CricAPI free-tier plans typically enforce strict daily hit limits (e.g., ~100 requests/day). Because each poll cycle fetches fixtures plus per-match `match_scorecard` and `match_bbb`, increase `LIVE_FEED_POLL_SECONDS` (e.g., `60`–`300`) and `LIVE_FEED_CACHE_TTL_SECONDS` on free-tier keys to avoid exhausting your quota.
+- **Free-Tier Data Limitations**: Ball-by-ball (`match_bbb`) and detailed scorecards (`match_scorecard`) may be restricted or delayed on free/lower CricAPI tiers. When unavailable, Krikbuzz Live explicitly displays an unavailable/delayed banner and empty scorecard state rather than fabricating player or ball statistics.
 
 ---
 

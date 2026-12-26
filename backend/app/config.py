@@ -30,7 +30,10 @@ class Settings(BaseSettings):
 
     cricapi_key: str = ""
     live_match_external_id: str = ""
+    ipl_series_id: str = ""
     live_feed_poll_seconds: float = 10.0
+    live_feed_cache_ttl_seconds: int = 30
+    live_feed_stale_seconds: int = 120
 
     cors_origins: str = "*"
 

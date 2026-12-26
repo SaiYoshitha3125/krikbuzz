@@ -20,10 +20,12 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> dict:
         db_ok = False
 
     redis_ok = not redis_bus.use_memory
+    feed_health = live_feed.get_feed_health()
     return {
         "status": "ok" if db_ok else "degraded",
         "database": "connected" if db_ok else "error",
         "redis": "connected" if redis_ok else "in-memory-fallback",
         "ai_provider": ai_service.active_provider(),
-        "live_feed": "cricapi-active" if live_feed.is_enabled else "demo-simulator",
+        "live_feed": feed_health["status"],
+        "live_feed_health": feed_health,
     }

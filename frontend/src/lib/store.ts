@@ -1,7 +1,13 @@
 import { create } from "zustand";
 import type { BallEvent, ChatMessage, User } from "../types/match";
 
-export type NavSection = "home" | "live" | "predictions" | "leaderboard" | "intelligence";
+export type NavSection =
+  | "home"
+  | "ipl-live"
+  | "live"
+  | "predictions"
+  | "leaderboard"
+  | "intelligence";
 
 export interface ToastItem {
   id: string;

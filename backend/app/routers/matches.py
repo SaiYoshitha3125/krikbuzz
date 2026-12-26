@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import optional_user
 from app.database import get_db
+from app.live_feed import live_feed
 from app.models import Ball, Innings, Match, User
 from app.redis_client import redis_bus
 from app.schemas import BallOut, SimulateRequest
@@ -44,6 +45,7 @@ async def list_matches(db: AsyncSession = Depends(get_db)) -> list[dict]:
             }
             for inn in innings_list
         ]
+        meta = await live_feed.get_match_metadata(m.id)
         out.append(
             {
                 "id": m.id,
@@ -59,6 +61,13 @@ async def list_matches(db: AsyncSession = Depends(get_db)) -> list[dict]:
                 "current_innings_number": m.current_innings_number,
                 "toss_info": m.toss_info,
                 "innings": innings_out,
+                "data_source": meta["data_source"],
+                "provider_status": meta["provider_status"],
+                "last_updated_at": meta["last_updated_at"],
+                "team_a_logo": meta.get("team_a_logo"),
+                "team_b_logo": meta.get("team_b_logo"),
+                "start_time": meta.get("start_time"),
+                "result_summary": meta.get("result_summary"),
             }
         )
     return out
@@ -70,6 +79,41 @@ async def get_match_snapshot(match_id: str, db: AsyncSession = Depends(get_db)) 
     snapshot = await compute_match_snapshot(db, match_id, online_fans=max(1, online))
     if not snapshot:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Match not found")
+
+    meta = await live_feed.get_match_metadata(match_id)
+    if match_id != "demo" and not snapshot["batsmen"] and not snapshot["bowlers"]:
+        cached_sc = await redis_bus.get_cached_scorecard(match_id)
+        if cached_sc:
+            snapshot["batsmen"] = cached_sc.get("batsmen", [])
+            snapshot["bowlers"] = cached_sc.get("bowlers", [])
+
+    snapshot["match"].update(
+        {
+            "data_source": meta["data_source"],
+            "provider_status": meta["provider_status"],
+            "last_updated_at": meta["last_updated_at"],
+            "team_a_logo": meta.get("team_a_logo"),
+            "team_b_logo": meta.get("team_b_logo"),
+            "start_time": meta.get("start_time"),
+            "result_summary": meta.get("result_summary"),
+        }
+    )
+    snapshot["data_source"] = meta["data_source"]
+    snapshot["provider_status"] = meta["provider_status"]
+    snapshot["last_updated_at"] = meta["last_updated_at"]
+    snapshot["data_availability"] = {
+        "scorecard_available": (
+            True
+            if match_id == "demo"
+            else bool(snapshot["batsmen"] or snapshot["bowlers"] or meta.get("scorecard_available"))
+        ),
+        "ball_by_ball_available": (
+            True
+            if match_id == "demo"
+            else bool(snapshot["recent_balls"] or meta.get("ball_by_ball_available"))
+        ),
+        "message": None if match_id == "demo" else meta.get("availability_message"),
+    }
     return snapshot
 
 

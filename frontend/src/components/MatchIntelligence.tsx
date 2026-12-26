@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bot, Send, Sparkles, TrendingUp } from "lucide-react";
+import { AlertTriangle, Bot, Send, Sparkles, TrendingUp } from "lucide-react";
 import { api } from "../lib/api";
 import { useAppStore } from "../lib/store";
 import type { MatchSnapshot } from "../types/match";
@@ -18,16 +18,21 @@ const SUGGESTED_QUESTIONS = [
 ];
 
 export function MatchIntelligence({ snapshot }: { snapshot: MatchSnapshot }) {
-  const { batsmen, bowlers, current_innings: inn, partnership } = snapshot;
+  const { batsmen, bowlers, current_innings: inn, partnership, data_availability } = snapshot;
   const liveBalls = useAppStore((s) => s.liveBalls);
 
   const topScorer = [...batsmen].sort((a, b) => b.runs - a.runs)[0];
   const topBowler = [...bowlers].sort((a, b) => b.wickets - a.wickets || a.economy - b.economy)[0];
 
-  const highlights = [...liveBalls]
-    .filter((b) => b.is_wicket || b.is_six || b.is_four)
-    .slice(-3)
-    .reverse();
+  const hasScorecard = data_availability?.scorecard_available !== false && (batsmen.length > 0 || bowlers.length > 0);
+  const hasBallByBall = data_availability?.ball_by_ball_available !== false && liveBalls.length > 0;
+
+  const highlights = hasBallByBall
+    ? [...liveBalls]
+        .filter((b) => b.is_wicket || b.is_six || b.is_four)
+        .slice(-3)
+        .reverse()
+    : [];
 
   const [messages, setMessages] = useState<QaMessage[]>([
     {
@@ -83,16 +88,28 @@ export function MatchIntelligence({ snapshot }: { snapshot: MatchSnapshot }) {
       </div>
 
       {/* Verified Analytics Strip */}
+      {(!hasScorecard || !hasBallByBall) && (
+        <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+          <span>
+            {data_availability?.message ||
+              "Some live scorecard or ball-by-ball stats are currently unavailable or delayed. Missing stats are never fabricated."}
+          </span>
+        </div>
+      )}
+
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
           <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
             Top Scorer
           </div>
           <div className="mt-1 font-display text-base font-bold text-white">
-            {topScorer ? `${topScorer.name}` : "—"}
+            {topScorer ? `${topScorer.name}` : "Unavailable"}
           </div>
           <div className="text-xs text-lime-300">
-            {topScorer ? `${topScorer.runs} runs (${topScorer.balls}b, SR ${topScorer.strike_rate})` : ""}
+            {topScorer
+              ? `${topScorer.runs} runs (${topScorer.balls}b, SR ${topScorer.strike_rate})`
+              : "No batting data yet"}
           </div>
         </div>
 
@@ -101,10 +118,12 @@ export function MatchIntelligence({ snapshot }: { snapshot: MatchSnapshot }) {
             Top Wicket-Taker
           </div>
           <div className="mt-1 font-display text-base font-bold text-white">
-            {topBowler ? topBowler.name : "—"}
+            {topBowler ? topBowler.name : "Unavailable"}
           </div>
           <div className="text-xs text-emerald-300">
-            {topBowler ? `${topBowler.wickets}/${topBowler.runs} (${topBowler.overs} ov)` : ""}
+            {topBowler
+              ? `${topBowler.wickets}/${topBowler.runs} (${topBowler.overs} ov)`
+              : "No bowling data yet"}
           </div>
         </div>
 
@@ -113,9 +132,11 @@ export function MatchIntelligence({ snapshot }: { snapshot: MatchSnapshot }) {
             Current Partnership
           </div>
           <div className="mt-1 font-display text-base font-bold text-white">
-            {partnership.runs} runs
+            {hasScorecard ? `${partnership.runs} runs` : "Unavailable"}
           </div>
-          <div className="text-xs text-slate-400">{partnership.balls} legal balls</div>
+          <div className="text-xs text-slate-400">
+            {hasScorecard ? `${partnership.balls} legal balls` : "No partnership data"}
+          </div>
         </div>
 
         <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5">
@@ -124,12 +145,14 @@ export function MatchIntelligence({ snapshot }: { snapshot: MatchSnapshot }) {
           </div>
           <div className="mt-1 flex items-center gap-2 font-display text-base font-bold text-white">
             <TrendingUp className="h-4 w-4 text-lime-400" />
-            CRR {inn?.run_rate.toFixed(2) ?? "0.00"}
+            {inn ? `CRR ${inn.run_rate.toFixed(2)}` : "CRR —"}
           </div>
           <div className="text-xs text-lime-300">
             {inn?.required_run_rate !== null && inn?.required_run_rate !== undefined
               ? `RRR ${inn.required_run_rate.toFixed(2)} required`
-              : "First innings"}
+              : inn
+                ? "First innings"
+                : "Innings not started"}
           </div>
         </div>
       </div>
@@ -143,7 +166,12 @@ export function MatchIntelligence({ snapshot }: { snapshot: MatchSnapshot }) {
           </h3>
           <ul className="mt-3 space-y-2.5 text-xs text-slate-300">
             {highlights.length === 0 ? (
-              <li className="text-slate-500">Highlights will appear as boundaries and wickets occur.</li>
+              <li className="text-slate-500">
+                {!hasBallByBall
+                  ? data_availability?.message ||
+                    "Ball-by-ball highlights are unavailable for this match right now."
+                  : "Highlights will appear as boundaries and wickets occur."}
+              </li>
             ) : (
               highlights.map((h) => (
                 <li

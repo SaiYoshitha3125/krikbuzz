@@ -150,6 +150,10 @@ class AIService:
         batsmen = snapshot.get("batsmen", [])
         bowlers = snapshot.get("bowlers", [])
         partnership = snapshot.get("partnership", {"runs": 0, "balls": 0})
+        data_source = snapshot.get("data_source", "demo")
+        provider_status = snapshot.get("provider_status", "LIVE")
+        last_updated_at = snapshot.get("last_updated_at")
+        data_availability = snapshot.get("data_availability") or {}
 
         top_scorer = max(batsmen, key=lambda x: x["runs"], default=None)
         top_bowler = max(bowlers, key=lambda x: (x["wickets"], -x["economy"]), default=None)
@@ -157,6 +161,10 @@ class AIService:
         facts = {
             "match": snapshot["match"]["title"],
             "status": snapshot["match"]["status"],
+            "data_source": data_source,
+            "provider_status": provider_status,
+            "last_updated_at": last_updated_at,
+            "data_availability": data_availability,
             "innings": innings,
             "partnership": partnership,
             "top_scorer": top_scorer,
@@ -168,7 +176,9 @@ class AIService:
 
         system_prompt = (
             "You are Krikbuzz AI Match Intelligence. Answer ONLY using the verified JSON match facts provided. "
-            "Never invent statistics, players, or scores. If a fact is missing, state that it is not recorded yet. "
+            "Never invent or fabricate statistics, players, or scores. "
+            "If provider_status is DELAYED or DATA UNAVAILABLE, or if scorecard/ball-by-ball data is missing, "
+            "explicitly note that in your answer. "
             "Keep answers concise, analytical, and accurate."
         )
         user_prompt = f"Verified Match Facts:\n{json.dumps(facts, default=str)}\n\nUser Question: {question}"
@@ -177,7 +187,25 @@ class AIService:
         if llm_answer:
             return llm_answer, self.active_provider()
 
-        # Grounded deterministic analytical response using ONLY DB facts
+        # Grounded deterministic analytical response using ONLY DB/provider facts
+        status_note = ""
+        if provider_status == "DATA UNAVAILABLE":
+            status_note = " Note: Live provider data is currently unavailable."
+        elif provider_status == "DELAYED":
+            upd = f" (last updated {last_updated_at})" if last_updated_at else ""
+            status_note = f" Note: Live provider data is currently delayed{upd}."
+
+        if provider_status == "DATA UNAVAILABLE" and not innings and not batsmen and not bowlers:
+            avail_msg = data_availability.get("message") or "Live scorecard and ball-by-ball data are currently unavailable from the provider."
+            return f"**{snapshot['match']['title']}** — {avail_msg}", "grounded-local"
+
+        if not innings and not batsmen and not bowlers:
+            return (
+                f"**{snapshot['match']['title']}** ({snapshot['match']['status']}): "
+                f"Innings and scorecard statistics are not available yet.{status_note}",
+                "grounded-local",
+            )
+
         q_lower = question.lower()
         team = innings.get("batting_team", "Batting team")
         runs = innings.get("runs", 0)
@@ -190,34 +218,42 @@ class AIService:
             if top_scorer:
                 return (
                     f"Top scorer for {team} is **{top_scorer['name']}** with **{top_scorer['runs']} runs** "
-                    f"off {top_scorer['balls']} balls (SR {top_scorer['strike_rate']}, {top_scorer['fours']} fours, {top_scorer['sixes']} sixes).",
+                    f"off {top_scorer['balls']} balls (SR {top_scorer['strike_rate']}, {top_scorer['fours']} fours, {top_scorer['sixes']} sixes).{status_note}",
                     "grounded-local",
                 )
+            return (
+                f"Batting scorecard statistics for **{snapshot['match']['title']}** are not available yet.{status_note}",
+                "grounded-local",
+            )
         if "wicket" in q_lower or "bowler" in q_lower or "bowling" in q_lower:
             if top_bowler:
                 return (
                     f"Leading bowler is **{top_bowler['name']}** with **{top_bowler['wickets']} wickets** "
-                    f"in {top_bowler['overs']} overs (Econ {top_bowler['economy']}, {top_bowler['runs']} runs conceded).",
+                    f"in {top_bowler['overs']} overs (Econ {top_bowler['economy']}, {top_bowler['runs']} runs conceded).{status_note}",
                     "grounded-local",
                 )
+            return (
+                f"Bowling scorecard statistics for **{snapshot['match']['title']}** are not available yet.{status_note}",
+                "grounded-local",
+            )
         if "partnership" in q_lower:
             return (
                 f"The current partnership has added **{partnership['runs']} runs** off **{partnership['balls']} balls** "
-                f"with {team} at **{runs}/{wickets}** ({overs} ov).",
+                f"with {team} at **{runs}/{wickets}** ({overs} ov).{status_note}",
                 "grounded-local",
             )
         if "run rate" in q_lower or "rrr" in q_lower or "required" in q_lower or "chase" in q_lower:
             rrr_text = f" Required run rate is **{rrr}**." if rrr is not None else " First innings in progress."
             return (
-                f"{team} is scoring at **{rr} RPO** ({runs}/{wickets} in {overs} overs).{rrr_text}",
+                f"{team} is scoring at **{rr} RPO** ({runs}/{wickets} in {overs} overs).{rrr_text}{status_note}",
                 "grounded-local",
             )
         if "summary" in q_lower or "highlight" in q_lower:
-            hl_text = " | ".join(recent_highlights[:3]) if recent_highlights else "Innings underway."
+            hl_text = " | ".join(recent_highlights[:3]) if recent_highlights else "Ball-by-ball highlights unavailable."
             return (
                 f"**{team}: {runs}/{wickets} ({overs} ov, RR {rr})**. "
                 f"Partnership: {partnership['runs']} ({partnership['balls']}). "
-                f"Key highlights: {hl_text}",
+                f"Key highlights: {hl_text}{status_note}",
                 "grounded-local",
             )
 
@@ -234,7 +270,7 @@ class AIService:
         )
         return (
             f"**{team}** is **{runs}/{wickets}** in **{overs} overs** (RR: {rr}{rrr_clause}). "
-            f"Current partnership: {partnership['runs']} runs ({partnership['balls']} balls).{top_bat_clause}{top_bowl_clause}",
+            f"Current partnership: {partnership['runs']} runs ({partnership['balls']} balls).{top_bat_clause}{top_bowl_clause}{status_note}",
             "grounded-local",
         )
 

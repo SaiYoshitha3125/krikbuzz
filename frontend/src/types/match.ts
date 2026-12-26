@@ -22,6 +22,16 @@ export interface Innings {
   is_completed: boolean;
 }
 
+export type DataSource = "ipl_live" | "demo";
+export type ProviderStatus = "LIVE" | "DELAYED" | "DATA UNAVAILABLE";
+export type MatchStatus = "live" | "upcoming" | "completed";
+
+export interface DataAvailability {
+  scorecard_available: boolean;
+  ball_by_ball_available: boolean;
+  message: string | null;
+}
+
 export interface Match {
   id: string;
   title: string;
@@ -31,10 +41,17 @@ export interface Match {
   team_a_short: string;
   team_b: string;
   team_b_short: string;
+  team_a_logo?: string | null;
+  team_b_logo?: string | null;
   overs_limit: number;
-  status: string;
+  status: MatchStatus | string;
   current_innings_number: number;
   toss_info: string;
+  start_time?: string | null;
+  result_summary?: string | null;
+  data_source?: DataSource;
+  provider_status?: ProviderStatus;
+  last_updated_at?: string | null;
   innings: Innings[];
 }
 
@@ -97,6 +114,10 @@ export interface MatchSnapshot {
   recent_balls: BallEvent[];
   latest_seq: number;
   online_fans: number;
+  data_source?: DataSource;
+  provider_status?: ProviderStatus;
+  last_updated_at?: string | null;
+  data_availability?: DataAvailability;
 }
 
 export interface Prediction {
