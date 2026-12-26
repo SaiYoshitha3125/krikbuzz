@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.database import init_db
+from app.live_feed import live_feed
 from app.redis_client import redis_bus
 from app.routers import ask, auth, chat, health, matches, predictions
 from app.simulator import seed_demo_data, simulate_next_ball
@@ -32,6 +33,18 @@ async def _demo_ticker() -> None:
             logger.warning("Demo ticker iteration error: %s", exc)
 
 
+async def _live_feed_poller() -> None:
+    logger.info("Starting live cricket API poller (interval=%.1fs)", settings.live_feed_poll_seconds)
+    while True:
+        try:
+            await live_feed.poll_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Live feed poll error: %s", exc)
+        await asyncio.sleep(settings.live_feed_poll_seconds)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
@@ -39,14 +52,22 @@ async def lifespan(app: FastAPI):
     await redis_bus.start_listener()
     await seed_demo_data()
     ticker_task = asyncio.create_task(_demo_ticker())
+    feed_task = asyncio.create_task(_live_feed_poller()) if live_feed.is_enabled else None
     try:
         yield
     finally:
         ticker_task.cancel()
+        if feed_task:
+            feed_task.cancel()
         try:
             await ticker_task
         except asyncio.CancelledError:
             pass
+        if feed_task:
+            try:
+                await feed_task
+            except asyncio.CancelledError:
+                pass
         await redis_bus.close()
 
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./lib/api";
 import { useAppStore, type NavSection } from "./lib/store";
@@ -20,6 +20,7 @@ const MATCH_ID = "demo";
 
 export default function App() {
   const { setInitialBalls, setChatMessages, setActiveNav, latestBall } = useAppStore();
+  const [selectedMatchId, setSelectedMatchId] = useState<string>(MATCH_ID);
 
   const homeRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<HTMLDivElement>(null);
@@ -27,22 +28,35 @@ export default function App() {
   const lbRef = useRef<HTMLDivElement>(null);
   const aiRef = useRef<HTMLDivElement>(null);
 
+  const { data: matches = [] } = useQuery({
+    queryKey: ["matches"],
+    queryFn: () => api.getMatches(),
+    refetchInterval: 15000,
+  });
+
+  useEffect(() => {
+    const liveExternal = matches.find((m) => m.id.startsWith("live-") && m.status === "live");
+    if (liveExternal && selectedMatchId === MATCH_ID) {
+      setSelectedMatchId(liveExternal.id);
+    }
+  }, [matches, selectedMatchId]);
+
   const { data: snapshot, isLoading, isError, error } = useQuery({
-    queryKey: ["matchSnapshot", MATCH_ID],
-    queryFn: () => api.getMatchSnapshot(MATCH_ID),
+    queryKey: ["matchSnapshot", selectedMatchId],
+    queryFn: () => api.getMatchSnapshot(selectedMatchId),
     refetchInterval: 8000,
   });
 
   const { data: initialChat } = useQuery({
-    queryKey: ["chat", MATCH_ID],
-    queryFn: () => api.getChat(MATCH_ID),
+    queryKey: ["chat", selectedMatchId],
+    queryFn: () => api.getChat(selectedMatchId),
   });
 
   useEffect(() => {
-    if (snapshot?.recent_balls && useAppStore.getState().liveBalls.length === 0) {
+    if (snapshot?.recent_balls) {
       setInitialBalls(snapshot.recent_balls);
     }
-  }, [snapshot, setInitialBalls]);
+  }, [snapshot?.match.id, setInitialBalls]);
 
   useEffect(() => {
     if (initialChat) {
@@ -50,7 +64,7 @@ export default function App() {
     }
   }, [initialChat, setChatMessages]);
 
-  useMatchWebSocket(MATCH_ID);
+  useMatchWebSocket(selectedMatchId);
 
   const handleNavigate = (section: NavSection) => {
     setActiveNav(section);
@@ -85,6 +99,26 @@ export default function App() {
           </div>
         ) : (
           <>
+            {matches.length > 1 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {matches.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSelectedMatchId(m.id)}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                      selectedMatchId === m.id
+                        ? "border-lime-400/50 bg-lime-400/15 text-lime-300"
+                        : "border-white/10 bg-white/5 text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    {m.id.startsWith("live-") ? "LIVE IPL: " : "Demo: "}
+                    {m.team_a_short} vs {m.team_b_short}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div ref={homeRef} className="space-y-4">
               <HeroScoreboard snapshot={snapshot} />
               <StadiumHero
@@ -105,7 +139,7 @@ export default function App() {
                 <div ref={predRef}>
                   <PredictionsPanel snapshot={snapshot} />
                 </div>
-                <FanChat matchId={MATCH_ID} />
+                <FanChat matchId={selectedMatchId} />
               </div>
             </div>
 
@@ -114,7 +148,7 @@ export default function App() {
                 <MatchTimeline />
               </div>
               <div ref={lbRef} className="lg:col-span-7">
-                <LeaderboardPanel matchId={MATCH_ID} />
+                <LeaderboardPanel matchId={selectedMatchId} />
               </div>
             </div>
 

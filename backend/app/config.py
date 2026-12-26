@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     ai_provider: str = "gemini"
     ai_model: str = "gemini-2.0-flash"
 
+    cricapi_key: str = ""
+    live_match_external_id: str = ""
+    live_feed_poll_seconds: float = 10.0
+
     cors_origins: str = "*"
 
 

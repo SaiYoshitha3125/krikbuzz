@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai_service import ai_service
 from app.database import get_db
+from app.live_feed import live_feed
 from app.redis_client import redis_bus
 
 router = APIRouter(prefix="/api", tags=["health"])
@@ -24,4 +25,5 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> dict:
         "database": "connected" if db_ok else "error",
         "redis": "connected" if redis_ok else "in-memory-fallback",
         "ai_provider": ai_service.active_provider(),
+        "live_feed": "cricapi-active" if live_feed.is_enabled else "demo-simulator",
     }
