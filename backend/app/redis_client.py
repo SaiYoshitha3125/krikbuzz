@@ -200,5 +200,30 @@ class RedisBus:
         data = await self.get_cache(f"ipl:match:{match_id}:meta")
         return data if isinstance(data, dict) else None
 
+    async def acquire_leader_lock(self, lock_name: str, instance_id: str, ttl_seconds: int = 15) -> bool:
+        """Distributed singleton lease so only one backend instance runs background tickers."""
+        if self.client and not self.use_memory:
+            try:
+                key = f"krikbuzz:leader:{lock_name}"
+                current = await self.client.get(key)
+                if current == instance_id:
+                    await self.client.expire(key, ttl_seconds)
+                    return True
+                acquired = await self.client.set(key, instance_id, nx=True, ex=ttl_seconds)
+                return bool(acquired)
+            except Exception:
+                return False
+        return True
+
+    async def release_leader_lock(self, lock_name: str, instance_id: str) -> None:
+        if self.client and not self.use_memory:
+            try:
+                key = f"krikbuzz:leader:{lock_name}"
+                current = await self.client.get(key)
+                if current == instance_id:
+                    await self.client.delete(key)
+            except Exception:
+                pass
+
 
 redis_bus = RedisBus()

@@ -1,5 +1,6 @@
 import os
 from functools import lru_cache
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +37,27 @@ class Settings(BaseSettings):
     live_feed_stale_seconds: int = 120
 
     cors_origins: str = "*"
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def normalize_postgres_url(cls, value: str) -> str:
+        v = (value or "").strip()
+        if v.startswith("postgres://"):
+            return "postgresql+asyncpg://" + v[len("postgres://"):]
+        if v.startswith("postgresql://") and "+asyncpg" not in v:
+            return "postgresql+asyncpg://" + v[len("postgresql://"):]
+        return v
+
+    def validate_production(self) -> None:
+        if self.environment.lower() != "production":
+            return
+        if self.database_url.startswith("sqlite"):
+            raise RuntimeError("Production environment must use PostgreSQL, not SQLite.")
+        if self.jwt_secret == "krikbuzz-dev-secret-key-change-me" or len(self.jwt_secret) < 16:
+            raise RuntimeError("Production JWT_SECRET must be set to a strong secret (>=16 chars).")
+        origins = [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        if not origins or "*" in origins:
+            raise RuntimeError("Production CORS_ORIGINS must specify explicit frontend origin(s), not '*'.")
 
 
 @lru_cache

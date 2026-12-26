@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query, WebSocket
@@ -19,14 +20,17 @@ logging.basicConfig(
 )
 logger = logging.getLogger("krikbuzz.main")
 settings = get_settings()
+INSTANCE_ID = str(uuid.uuid4())
 
 
 async def _demo_ticker() -> None:
-    logger.info("Starting continuous demo match ticker (interval=%.1fs)", settings.demo_tick_seconds)
+    logger.info("Starting continuous demo match ticker (interval=%.1fs, instance=%s)", settings.demo_tick_seconds, INSTANCE_ID[:8])
     while True:
         try:
             await asyncio.sleep(settings.demo_tick_seconds)
-            await simulate_next_ball("demo", outcome="auto")
+            is_leader = await redis_bus.acquire_leader_lock("demo_ticker", INSTANCE_ID, ttl_seconds=15)
+            if is_leader:
+                await simulate_next_ball("demo", outcome="auto")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -34,10 +38,12 @@ async def _demo_ticker() -> None:
 
 
 async def _live_feed_poller() -> None:
-    logger.info("Starting live cricket API poller (interval=%.1fs)", settings.live_feed_poll_seconds)
+    logger.info("Starting live cricket API poller (interval=%.1fs, instance=%s)", settings.live_feed_poll_seconds, INSTANCE_ID[:8])
     while True:
         try:
-            await live_feed.poll_once()
+            is_leader = await redis_bus.acquire_leader_lock("live_feed_poller", INSTANCE_ID, ttl_seconds=30)
+            if is_leader:
+                await live_feed.poll_once()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -47,6 +53,7 @@ async def _live_feed_poller() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    settings.validate_production()
     await init_db()
     await redis_bus.connect()
     await redis_bus.start_listener()
@@ -68,6 +75,8 @@ async def lifespan(app: FastAPI):
                 await feed_task
             except asyncio.CancelledError:
                 pass
+        await redis_bus.release_leader_lock("demo_ticker", INSTANCE_ID)
+        await redis_bus.release_leader_lock("live_feed_poller", INSTANCE_ID)
         await redis_bus.close()
 
 
@@ -78,10 +87,11 @@ app = FastAPI(
 )
 
 origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+has_wildcard = not origins or "*" in origins
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins or ["*"],
-    allow_credentials=True,
+    allow_origins=["*"] if has_wildcard else origins,
+    allow_credentials=not has_wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
 )

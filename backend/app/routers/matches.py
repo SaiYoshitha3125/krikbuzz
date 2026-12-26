@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import optional_user
+from app.config import get_settings
 from app.database import get_db
 from app.live_feed import live_feed
 from app.models import Ball, Innings, Match, User
@@ -135,8 +136,14 @@ async def get_match_balls(
 async def trigger_simulate(
     match_id: str,
     payload: SimulateRequest | None = None,
-    _user: User | None = Depends(optional_user),
+    user: User | None = Depends(optional_user),
 ) -> dict:
+    settings = get_settings()
+    if settings.environment.lower() == "production" and (not user or user.role != "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required in production",
+        )
     req = payload or SimulateRequest()
     balls = []
     for _ in range(req.count):
