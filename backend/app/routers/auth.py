@@ -1,11 +1,12 @@
 import random
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import create_access_token, hash_password, require_user, verify_password
 from app.database import get_db
 from app.models import LeaderboardScore, User
+from app.redis_client import redis_bus
 from app.schemas import AuthResponse, LoginRequest, SignupRequest, UserOut
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -25,7 +26,17 @@ def _user_out(user: User) -> UserOut:
 
 
 @router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-async def signup(payload: SignupRequest, db: AsyncSession = Depends(get_db)) -> AuthResponse:
+async def signup(
+    payload: SignupRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AuthResponse:
+    client_ip = request.client.host if request.client else "unknown"
+    if not await redis_bus.check_rate_limit(f"auth:signup:{client_ip}", limit=10, window_seconds=60):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many signup attempts. Please wait a minute.",
+        )
     existing = await db.execute(
         select(User).where(
             or_(User.username == payload.username.strip(), User.email == payload.email.lower())
@@ -68,7 +79,17 @@ async def signup(payload: SignupRequest, db: AsyncSession = Depends(get_db)) -> 
 
 
 @router.post("/login", response_model=AuthResponse)
-async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)) -> AuthResponse:
+async def login(
+    payload: LoginRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AuthResponse:
+    client_ip = request.client.host if request.client else "unknown"
+    if not await redis_bus.check_rate_limit(f"auth:login:{client_ip}", limit=15, window_seconds=60):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Please wait a minute.",
+        )
     ident = payload.username_or_email.strip()
     res = await db.execute(
         select(User).where(or_(User.username == ident, User.email == ident.lower()))

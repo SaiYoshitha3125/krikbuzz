@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import require_user
 from app.database import get_db
 from app.models import Innings, LeaderboardScore, Match, Prediction, PredictionResult, User
+from app.redis_client import redis_bus
 from app.schemas import LeaderboardEntryOut, PredictionOut, PredictionRequest
 
 router = APIRouter(prefix="/api/matches", tags=["predictions"])
@@ -82,6 +83,11 @@ async def create_prediction(
     user: User = Depends(require_user),
     db: AsyncSession = Depends(get_db),
 ) -> PredictionOut:
+    if not await redis_bus.check_rate_limit(f"pred:rl:{user.id}", limit=12, window_seconds=60):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded for predictions. Please wait a minute.",
+        )
     match_res = await db.execute(select(Match).where(Match.id == match_id))
     match = match_res.scalar_one_or_none()
     if not match:

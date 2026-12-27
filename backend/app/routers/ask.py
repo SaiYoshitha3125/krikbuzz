@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,8 +16,15 @@ router = APIRouter(prefix="/api/matches", tags=["ai"])
 async def ask_the_match(
     match_id: str,
     payload: AskRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> AskResponse:
+    client_ip = request.client.host if request.client else "unknown"
+    if not await redis_bus.check_rate_limit(f"ai:ask:{client_ip}", limit=15, window_seconds=60):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many AI questions. Please wait a minute.",
+        )
     online = await redis_bus.get_online(match_id)
     snapshot = await compute_match_snapshot(db, match_id, online_fans=max(1, online))
     if not snapshot:

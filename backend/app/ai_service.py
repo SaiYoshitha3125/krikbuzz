@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 from app.config import get_settings
+from app.redis_client import redis_bus
 
 logger = logging.getLogger("krikbuzz.ai")
 settings = get_settings()
@@ -37,6 +38,14 @@ class AIService:
         provider = self.active_provider()
         if provider == "grounded-local":
             return None
+
+        if settings.ai_daily_call_cap > 0:
+            within_cap = await redis_bus.check_rate_limit(
+                "ai:daily_call_cap", limit=settings.ai_daily_call_cap, window_seconds=86400
+            )
+            if not within_cap:
+                logger.warning("AI daily call cap (%d) reached; using grounded-local fallback", settings.ai_daily_call_cap)
+                return None
 
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:

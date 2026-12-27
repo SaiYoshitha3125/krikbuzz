@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     ai_provider: str = "gemini"
     ai_model: str = "gemini-2.0-flash"
+    ai_daily_call_cap: int = 500
 
     cricapi_key: str = ""
     live_match_external_id: str = ""
